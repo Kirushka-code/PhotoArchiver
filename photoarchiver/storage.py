@@ -161,3 +161,39 @@ class ArchiveStore:
     def photo_path(self, photo: Photo) -> Path:
         """Возвращает путь к копии, хранимой в архиве."""
         return self.images_dir / photo.stored_name
+
+    def get_photo(self, photo_id: int) -> Photo:
+        """Возвращает запись о выбранной фотографии или сообщает об ошибке."""
+        with self._connect() as connection:
+            row = connection.execute(
+                """SELECT id, original_name, stored_name, size_bytes, added_at, album
+                   FROM photos WHERE id = ?""",
+                (photo_id,),
+            ).fetchone()
+        if row is None:
+            raise LookupError("Фотография не найдена")
+        return Photo(**dict(row))
+
+    def export_photo(self, photo_id: int, destination: str | Path) -> Path:
+        """Сохраняет отдельную копию, не заменяя существующие файлы."""
+        photo = self.get_photo(photo_id)
+        source = self.photo_path(photo)
+        if not source.is_file():
+            raise FileNotFoundError("Файл фотографии отсутствует в архиве")
+        target = Path(destination)
+        if target.is_dir():
+            target = target / photo.original_name
+        if target.exists():
+            raise FileExistsError("Файл с таким именем уже существует")
+        if source.resolve() == target.resolve():
+            raise ValueError("Нельзя копировать фотографию на саму себя")
+        shutil.copy2(source, target)
+        return target
+
+    def delete_photo(self, photo_id: int) -> None:
+        """Удаляет архивную копию и её запись, не трогая исходную фотографию."""
+        photo = self.get_photo(photo_id)
+        target = self.photo_path(photo)
+        target.unlink(missing_ok=True)
+        with self._connect() as connection:
+            connection.execute("DELETE FROM photos WHERE id = ?", (photo_id,))

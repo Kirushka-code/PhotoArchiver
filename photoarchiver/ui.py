@@ -125,7 +125,39 @@ class PhotoArchiverApp(tk.Tk):
             window.destroy()
             self._refresh()
 
-        ttk.Button(window, text="В альбом", command=move_album).pack(pady=4)
+        def save_copy():
+            destination = filedialog.asksaveasfilename(
+                parent=window, title="Сохранить копию фотографии",
+                initialfile=photo.original_name
+            )
+            if not destination:
+                return
+            try:
+                self.store.export_photo(photo.id, destination)
+                messagebox.showinfo("Готово", "Копия фотографии сохранена.", parent=window)
+            except (OSError, ValueError, LookupError) as exc:
+                messagebox.showerror("Ошибка сохранения", str(exc), parent=window)
+
+        def remove_from_archive():
+            if not messagebox.askyesno(
+                "Удаление фотографии",
+                "Удалить фотографию из архива?\\nОригинал на компьютере сохранится.",
+                parent=window,
+            ):
+                return
+            try:
+                self.store.delete_photo(photo.id)
+            except (OSError, LookupError) as exc:
+                messagebox.showerror("Ошибка удаления", str(exc), parent=window)
+                return
+            window.destroy()
+            self._refresh()
+
+        actions = ttk.Frame(window)
+        actions.pack(pady=(4, 10))
+        ttk.Button(actions, text="В альбом", command=move_album).pack(side="left", padx=4)
+        ttk.Button(actions, text="Сохранить копию", command=save_copy).pack(side="left", padx=4)
+        ttk.Button(actions, text="Удалить из архива", command=remove_from_archive).pack(side="left", padx=4)
         picture = tk.Label(window, bg="#1f2937")
         picture.pack(fill="both", expand=True)
 
