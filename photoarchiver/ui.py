@@ -1,7 +1,7 @@
 """Галерея фотографий с миниатюрами и встроенным просмотром."""
 from __future__ import annotations
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from PIL import Image, ImageOps, ImageTk
 from photoarchiver.storage import ArchiveStore, Photo, SUPPORTED_EXTENSIONS
 
@@ -19,6 +19,21 @@ class PhotoArchiverApp(tk.Tk):
         header.pack(fill="x")
         ttk.Label(header, text="Мой фотоархив", font=("Segoe UI", 20, "bold")).pack(side="left")
         ttk.Button(header, text="Добавить фотографии", command=self._import).pack(side="right")
+        filters = ttk.Frame(self, padding=(12, 0))
+        filters.pack(fill="x")
+        self.search = tk.StringVar()
+        self.album = tk.StringVar(value="Все альбомы")
+        self.sort = tk.StringVar(value="Сначала новые")
+        ttk.Label(filters, text="Поиск:").pack(side="left")
+        ttk.Entry(filters, textvariable=self.search).pack(side="left", fill="x", expand=True, padx=8)
+        self.album_box = ttk.Combobox(filters, textvariable=self.album, state="readonly", width=18)
+        self.album_box.pack(side="left", padx=4)
+        sort_box = ttk.Combobox(filters, textvariable=self.sort, state="readonly", width=20,
+                               values=["Сначала новые", "Сначала старые", "По названию А–Я", "По названию Я–А"])
+        sort_box.pack(side="left")
+        self.album_box.bind("<<ComboboxSelected>>", lambda e: self._refresh())
+        sort_box.bind("<<ComboboxSelected>>", lambda e: self._refresh())
+        self.search.trace_add("write", lambda *_: self._refresh())
         body = ttk.Frame(self, padding=12)
         body.pack(fill="both", expand=True)
         self.canvas = tk.Canvas(body, bg="white", highlightthickness=0)
@@ -43,7 +58,13 @@ class PhotoArchiverApp(tk.Tk):
             self._render()
 
     def _refresh(self):
-        self._photos = self.store.list_photos()
+        options = ["Все альбомы", *self.store.albums()]
+        self.album_box.configure(values=options)
+        if self.album.get() not in options:
+            self.album.set("Все альбомы")
+        order = {"Сначала новые": "newest", "Сначала старые": "oldest",
+                 "По названию А–Я": "name", "По названию Я–А": "name_desc"}[self.sort.get()]
+        self._photos = self.store.list_photos(self.search.get(), self.album.get(), order)
         self.status.set(f"Фотографий: {len(self._photos)}. Нажмите на снимок для просмотра.")
         self._render()
 
@@ -53,7 +74,7 @@ class PhotoArchiverApp(tk.Tk):
         self._thumbs.clear()
         columns = max(1, self._columns)
         if not self._photos:
-            ttk.Label(self.grid_frame, text="Добавьте фотографии в архив").grid(padx=20, pady=20)
+            ttk.Label(self.grid_frame, text="Нет фотографий. Добавьте снимки или измените фильтр.").grid(padx=20, pady=20)
         for i, photo in enumerate(self._photos):
             try:
                 with Image.open(self.store.photo_path(photo)) as source:
@@ -91,6 +112,20 @@ class PhotoArchiverApp(tk.Tk):
         window.title(photo.original_name)
         window.geometry("850x650")
         ttk.Label(window, text=f"{photo.original_name} — {image.width} × {image.height} пикс.").pack(pady=12)
+        def move_album():
+            name = simpledialog.askstring("Альбом", "Название альбома (пустое — без альбома):",
+                                          initialvalue=photo.album, parent=window)
+            if name is None:
+                return
+            try:
+                self.store.set_album(photo.id, name)
+            except (ValueError, LookupError) as exc:
+                messagebox.showerror("Ошибка", str(exc), parent=window)
+                return
+            window.destroy()
+            self._refresh()
+
+        ttk.Button(window, text="В альбом", command=move_album).pack(pady=4)
         picture = tk.Label(window, bg="#1f2937")
         picture.pack(fill="both", expand=True)
 

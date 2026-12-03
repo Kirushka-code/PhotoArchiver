@@ -47,6 +47,8 @@ class ArchiveStore:
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.db_path)
         connection.row_factory = sqlite3.Row
+        connection.create_function("unicode_casefold", 1, lambda value: value.casefold(), deterministic=True)
+        connection.create_collation("UNICODE_NOCASE", lambda a, b: (a.casefold() > b.casefold()) - (a.casefold() < b.casefold()))
         return connection
 
     def _initialize(self) -> None:
@@ -123,13 +125,38 @@ class ArchiveStore:
                 result.errors.append(f"{path.name}: {exc}")
         return result
 
-    def list_photos(self) -> list[Photo]:
+    def list_photos(self, query: str = "", album: str | None = None, sort: str = "newest") -> list[Photo]:
+        orders = {"newest": "id DESC", "oldest": "id ASC",
+                  "name": "original_name COLLATE UNICODE_NOCASE ASC, id DESC",
+                  "name_desc": "original_name COLLATE UNICODE_NOCASE DESC, id DESC"}
+        if sort not in orders:
+            raise ValueError("Неизвестный порядок сортировки")
+        clauses, params = [], []
+        if query.strip():
+            clauses.append("instr(unicode_casefold(original_name), unicode_casefold(?)) > 0")
+            params.append(query.strip())
+        if album and album != "Все альбомы":
+            clauses.append("album = ?")
+            params.append(album)
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
         with self._connect() as connection:
             rows = connection.execute(
-                """SELECT id, original_name, stored_name, size_bytes, added_at, album
-                   FROM photos ORDER BY id DESC"""
-            ).fetchall()
+                "SELECT id, original_name, stored_name, size_bytes, added_at, album FROM photos"
+                + where + " ORDER BY " + orders[sort], params).fetchall()
         return [Photo(**dict(row)) for row in rows]
+
+    def albums(self) -> list[str]:
+        with self._connect() as connection:
+            rows = connection.execute("SELECT DISTINCT album FROM photos ORDER BY album COLLATE UNICODE_NOCASE").fetchall()
+        return ["Без альбома"] + [row[0] for row in rows if row[0] != "Без альбома"]
+
+    def set_album(self, photo_id: int, album: str) -> None:
+        album = album.strip() or "Без альбома"
+        if len(album) > 80 or album.casefold() == "все альбомы":
+            raise ValueError("Недопустимое название альбома")
+        with self._connect() as connection:
+            if not connection.execute("UPDATE photos SET album = ? WHERE id = ?", (album, photo_id)).rowcount:
+                raise LookupError("Фотография не найдена")
 
     def photo_path(self, photo: Photo) -> Path:
         """Возвращает путь к копии, хранимой в архиве."""
