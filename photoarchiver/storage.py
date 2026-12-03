@@ -103,6 +103,8 @@ class ArchiveStore:
                     temp_target = self.images_dir / f".{stored_name}.part"
                     try:
                         shutil.copy2(path, temp_target)
+                        if self._digest_file(temp_target) != digest:
+                            raise ValueError("файл изменился во время импорта")
                         temp_target.replace(target)
                         connection.execute(
                             """INSERT INTO photos

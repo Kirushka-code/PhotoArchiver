@@ -141,7 +141,7 @@ class PhotoArchiverApp(tk.Tk):
         def remove_from_archive():
             if not messagebox.askyesno(
                 "Удаление фотографии",
-                "Удалить фотографию из архива?\\nОригинал на компьютере сохранится.",
+                "Удалить фотографию из архива?\nОригинал на компьютере сохранится.",
                 parent=window,
             ):
                 return
