@@ -1,130 +1,103 @@
-"""Минималистичный интерфейс первого этапа разработки."""
-
+"""Галерея фотографий с миниатюрами и встроенным просмотром."""
 from __future__ import annotations
-
-import os
-import subprocess
-import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
-
-from photoarchiver.storage import ArchiveStore, Photo
+from PIL import Image, ImageOps, ImageTk
+from photoarchiver.storage import ArchiveStore, Photo, SUPPORTED_EXTENSIONS
 
 
 class PhotoArchiverApp(tk.Tk):
     def __init__(self, store: ArchiveStore):
         super().__init__()
         self.store = store
-        self._photos: dict[str, Photo] = {}
         self.title("Фото-архиватор")
         self.geometry("920x570")
         self.minsize(680, 430)
-        self.configure(background="#f5f6f8")
-        self._create_widgets()
-        self._refresh()
-
-    def _create_widgets(self) -> None:
-        style = ttk.Style(self)
-        if "clam" in style.theme_names():
-            style.theme_use("clam")
-        style.configure("Photos.Treeview", font=("Segoe UI", 10), rowheight=32)
-        style.configure("Photos.Treeview.Heading", font=("Segoe UI", 10, "bold"))
-
-        header = tk.Frame(self, bg="#f5f6f8")
-        header.pack(fill="x", padx=24, pady=(22, 16))
-        tk.Label(
-            header, text="Мой фотоархив", bg="#f5f6f8", fg="#253046",
-            font=("Segoe UI", 20, "bold")
-        ).pack(side="left")
-        ttk.Button(header, text="+ Добавить фотографии", command=self._import).pack(side="right", pady=5)
-
-        container = tk.Frame(self, bg="white", highlightbackground="#dfe3eb", highlightthickness=1)
-        container.pack(fill="both", expand=True, padx=24, pady=(0, 12))
-        tk.Label(
-            container, text="Фотографии в архиве", bg="white", fg="#253046",
-            font=("Segoe UI", 12, "bold")
-        ).pack(anchor="w", padx=18, pady=(18, 12))
-
-        list_frame = tk.Frame(container, bg="white")
-        list_frame.pack(fill="both", expand=True, padx=18, pady=(0, 14))
-        self.tree = ttk.Treeview(
-            list_frame,
-            columns=("name", "album", "size", "added"),
-            show="headings", selectmode="browse", style="Photos.Treeview"
-        )
-        for key, title, width in (
-            ("name", "Название", 350),
-            ("album", "Альбом", 140),
-            ("size", "Размер", 90),
-            ("added", "Добавлено", 145),
-        ):
-            self.tree.heading(key, text=title)
-            self.tree.column(key, width=width, minwidth=70, stretch=key == "name")
-        scroll = ttk.Scrollbar(list_frame, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=scroll.set)
-        self.tree.pack(side="left", fill="both", expand=True)
+        self._thumbs = []
+        self._photos = []
+        header = ttk.Frame(self, padding=16)
+        header.pack(fill="x")
+        ttk.Label(header, text="Мой фотоархив", font=("Segoe UI", 20, "bold")).pack(side="left")
+        ttk.Button(header, text="Добавить фотографии", command=self._import).pack(side="right")
+        body = ttk.Frame(self, padding=12)
+        body.pack(fill="both", expand=True)
+        self.canvas = tk.Canvas(body, bg="white", highlightthickness=0)
+        scroll = ttk.Scrollbar(body, orient="vertical", command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
-        self.tree.bind("<Double-1>", self._open_selected)
-
-        self.status = tk.StringVar(value="")
-        tk.Label(
-            self, textvariable=self.status, anchor="w", bg="#f5f6f8",
-            fg="#546176", font=("Segoe UI", 9)
-        ).pack(fill="x", padx=26, pady=(0, 14))
-
-    def _refresh(self) -> None:
-        for item in self.tree.get_children():
-            self.tree.delete(item)
-        self._photos.clear()
-        for photo in self.store.list_photos():
-            item = self.tree.insert(
-                "", "end", values=(
-                    photo.original_name,
-                    photo.album,
-                    f"{photo.size_bytes / 1024:.1f} КБ",
-                    photo.added_at[:16].replace("T", " "),
-                )
-            )
-            self._photos[item] = photo
-        count = len(self._photos)
-        self.status.set(f"В архиве фотографий: {count}. Дважды щёлкните строку, чтобы открыть файл.")
-
-    def _import(self) -> None:
-        file_paths = filedialog.askopenfilenames(
-            parent=self, title="Выберите фотографии",
-            filetypes=[
-                ("Изображения", "*.jpg *.jpeg *.png *.bmp *.gif *.webp *.tif *.tiff"),
-                ("Все файлы", "*.*"),
-            ],
-        )
-        if not file_paths:
-            return
-        summary = self.store.import_files(file_paths)
+        self.canvas.pack(side="left", fill="both", expand=True)
+        self.grid_frame = tk.Frame(self.canvas, bg="white")
+        self.window = self.canvas.create_window((0, 0), window=self.grid_frame, anchor="nw")
+        self.grid_frame.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
+        self.canvas.bind("<Configure>", self._resize)
+        self.status = tk.StringVar()
+        ttk.Label(self, textvariable=self.status, padding=12).pack(anchor="w")
+        self._columns = 0
         self._refresh()
-        message = f"Добавлено: {summary.added}. Пропущено дубликатов: {summary.skipped}."
-        if summary.errors:
-            message += "\nНе удалось обработать:\n" + "\n".join(summary.errors[:6])
-            if len(summary.errors) > 6:
-                message += f"\nИ ещё: {len(summary.errors) - 6}."
-            messagebox.showwarning("Результат импорта", message, parent=self)
-        else:
-            messagebox.showinfo("Результат импорта", message, parent=self)
 
-    def _open_selected(self, _event: tk.Event) -> None:
-        selected = self.tree.selection()
-        if not selected:
+    def _resize(self, event):
+        self.canvas.itemconfigure(self.window, width=event.width)
+        columns = max(1, event.width // 180)
+        if columns != self._columns:
+            self._columns = columns
+            self._render()
+
+    def _refresh(self):
+        self._photos = self.store.list_photos()
+        self.status.set(f"Фотографий: {len(self._photos)}. Нажмите на снимок для просмотра.")
+        self._render()
+
+    def _render(self):
+        for child in self.grid_frame.winfo_children():
+            child.destroy()
+        self._thumbs.clear()
+        columns = max(1, self._columns)
+        if not self._photos:
+            ttk.Label(self.grid_frame, text="Добавьте фотографии в архив").grid(padx=20, pady=20)
+        for i, photo in enumerate(self._photos):
+            try:
+                with Image.open(self.store.photo_path(photo)) as source:
+                    image = ImageOps.exif_transpose(source).convert("RGB")
+                    image.thumbnail((150, 120), Image.Resampling.LANCZOS)
+            except (OSError, ValueError, Image.DecompressionBombError):
+                image = Image.new("RGB", (150, 120), "#edf1f7")
+            thumb = ImageTk.PhotoImage(image, master=self)
+            self._thumbs.append(thumb)
+            card = ttk.Button(self.grid_frame, image=thumb, compound="top",
+                              text=photo.original_name[:22], command=lambda p=photo: self._preview(p))
+            card.grid(row=i // columns, column=i % columns, padx=8, pady=8)
+
+    def _import(self):
+        paths = filedialog.askopenfilenames(parent=self, title="Выберите фотографии",
+            filetypes=[("Изображения", " ".join("*" + ext for ext in sorted(SUPPORTED_EXTENSIONS))), ("Все файлы", "*.*")])
+        if not paths:
             return
-        photo = self._photos[selected[0]]
-        target = self.store.photo_path(photo)
-        if not target.is_file():
-            messagebox.showerror("Ошибка", "Файл фотографии отсутствует в архиве.", parent=self)
-            return
+        summary = self.store.import_files(paths)
+        self._refresh()
+        message = f"Добавлено: {summary.added}. Дубликатов: {summary.skipped}."
+        if summary.errors:
+            messagebox.showwarning("Импорт", message + "\n" + "\n".join(summary.errors[:6]), parent=self)
+        else:
+            messagebox.showinfo("Импорт", message, parent=self)
+
+    def _preview(self, photo: Photo):
         try:
-            if sys.platform == "win32":
-                os.startfile(str(target))  # type: ignore[attr-defined]
-            elif sys.platform == "darwin":
-                subprocess.Popen(["open", str(target)])
-            else:
-                subprocess.Popen(["xdg-open", str(target)])
-        except OSError as exc:
-            messagebox.showerror("Ошибка", f"Не удалось открыть фотографию: {exc}", parent=self)
+            with Image.open(self.store.photo_path(photo)) as source:
+                image = ImageOps.exif_transpose(source).convert("RGB")
+        except (OSError, ValueError, Image.DecompressionBombError):
+            messagebox.showerror("Ошибка", "Не удалось прочитать фотографию.", parent=self)
+            return
+        window = tk.Toplevel(self)
+        window.title(photo.original_name)
+        window.geometry("850x650")
+        ttk.Label(window, text=f"{photo.original_name} — {image.width} × {image.height} пикс.").pack(pady=12)
+        picture = tk.Label(window, bg="#1f2937")
+        picture.pack(fill="both", expand=True)
+
+        def resize(event):
+            scaled = image.copy()
+            scaled.thumbnail((max(1, event.width - 8), max(1, event.height - 8)), Image.Resampling.LANCZOS)
+            picture.image = ImageTk.PhotoImage(scaled, master=window)
+            picture.configure(image=picture.image)
+
+        picture.bind("<Configure>", resize)
