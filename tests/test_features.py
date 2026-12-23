@@ -152,3 +152,56 @@ def test_import_does_not_save_modified_copy(tmp_path: Path, monkeypatch) -> None
     assert store.list_photos() == []
     assert list(store.images_dir.iterdir()) == []
     assert original.is_file()
+
+
+def test_sort_by_import_time_not_id(tmp_path: Path) -> None:
+    store = make_archive(tmp_path)
+    store.import_files([
+        make_photo(tmp_path / "first.png"),
+        make_photo(tmp_path / "second.png", "blue"),
+        make_photo(tmp_path / "third.png", "green"),
+    ])
+    # Задаём время, не совпадающее с порядком идентификаторов.
+    # У второй и третьей фотографий один момент времени в разных поясах.
+    with store._connect() as connection:
+        connection.executemany(
+            "UPDATE photos SET added_at = ? WHERE original_name = ?",
+            [
+                ("2026-12-03T14:00:00+03:00", "first.png"),
+                ("2026-12-03T13:00:00+00:00", "second.png"),
+                ("2026-12-03T16:00:00+03:00", "third.png"),
+            ],
+        )
+
+    assert [p.original_name for p in store.list_photos(sort="newest")] == [
+        "third.png", "second.png", "first.png"
+    ]
+    assert [p.original_name for p in store.list_photos(sort="oldest")] == [
+        "first.png", "second.png", "third.png"
+    ]
+    # После изменения времени второй записи порядок должен отличаться от ID.
+    with store._connect() as connection:
+        connection.execute(
+            "UPDATE photos SET added_at = ? WHERE original_name = ?",
+            ("2026-12-03T17:00:00+03:00", "second.png"),
+        )
+
+    assert [p.original_name for p in store.list_photos(sort="newest")] == [
+        "second.png", "third.png", "first.png"
+    ]
+    assert [p.original_name for p in store.list_photos(sort="oldest")] == [
+        "first.png", "third.png", "second.png"
+    ]
+
+
+def test_missing_album_is_rejected(tmp_path: Path) -> None:
+    store = make_archive(tmp_path)
+    store.import_files([make_photo(tmp_path / "a.png")])
+    photo = store.list_photos()[0]
+    store.set_album(photo.id, "Семья")
+
+    with pytest.raises(LookupError, match="Альбом не найден"):
+        store.list_photos(album="Несуществующий альбом")
+
+    assert store.list_photos(album="Семья") == [store.get_photo(photo.id)]
+    assert store.albums() == [DEFAULT_ALBUM, "Семья"]
