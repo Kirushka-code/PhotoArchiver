@@ -139,6 +139,8 @@ class ArchiveStore:
             clauses.append("instr(unicode_casefold(original_name), unicode_casefold(?)) > 0")
             params.append(query.strip())
         if album and album != "Все альбомы":
+            if album not in self.albums():
+                raise LookupError("Альбом не найден")
             clauses.append("album = ?")
             params.append(album)
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
