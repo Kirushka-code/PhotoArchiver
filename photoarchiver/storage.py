@@ -128,7 +128,8 @@ class ArchiveStore:
         return result
 
     def list_photos(self, query: str = "", album: str | None = None, sort: str = "newest") -> list[Photo]:
-        orders = {"newest": "id DESC", "oldest": "id ASC",
+        orders = {"newest": "julianday(added_at) DESC, id DESC",
+                  "oldest": "julianday(added_at) ASC, id ASC",
                   "name": "original_name COLLATE UNICODE_NOCASE ASC, id DESC",
                   "name_desc": "original_name COLLATE UNICODE_NOCASE DESC, id DESC"}
         if sort not in orders:
